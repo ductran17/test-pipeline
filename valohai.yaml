@@ -1,0 +1,411 @@
+# PIPELINE DEFINITION
+# Name: multi-task-artifact-resource-pipeline
+# Description: KFP v2 pipeline with per-task resources and artifact passing
+# Inputs:
+#    minimum_accuracy: float [Default: 0.8]
+#    number_of_estimators: int [Default: 100.0]
+#    number_of_samples: int [Default: 1000.0]
+components:
+  comp-evaluate-model:
+    executorLabel: exec-evaluate-model
+    inputDefinitions:
+      artifacts:
+        dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+      parameters:
+        minimum_accuracy:
+          defaultValue: 0.8
+          isOptional: true
+          parameterType: NUMBER_DOUBLE
+    outputDefinitions:
+      artifacts:
+        metrics:
+          artifactType:
+            schemaTitle: system.Metrics
+            schemaVersion: 0.0.1
+      parameters:
+        Output:
+          parameterType: STRING
+  comp-generate-dataset:
+    executorLabel: exec-generate-dataset
+    inputDefinitions:
+      parameters:
+        number_of_samples:
+          defaultValue: 1000.0
+          isOptional: true
+          parameterType: NUMBER_INTEGER
+    outputDefinitions:
+      artifacts:
+        dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+  comp-preprocess-dataset:
+    executorLabel: exec-preprocess-dataset
+    inputDefinitions:
+      artifacts:
+        input_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+    outputDefinitions:
+      artifacts:
+        processed_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+  comp-train-model:
+    executorLabel: exec-train-model
+    inputDefinitions:
+      artifacts:
+        dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        number_of_estimators:
+          defaultValue: 100.0
+          isOptional: true
+          parameterType: NUMBER_INTEGER
+    outputDefinitions:
+      artifacts:
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+deploymentSpec:
+  executors:
+    exec-evaluate-model:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - evaluate_model
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'pandas==2.2.3'\
+          \ 'scikit-learn==1.6.1'  &&  python3 -m pip install --quiet --no-warn-script-location\
+          \ 'kfp==2.17.0' '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"\
+          3.9\"' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef evaluate_model(\n    dataset: Input[Dataset],\n    model: Input[Model],\n\
+          \    metrics: Output[Metrics],\n    minimum_accuracy: float = 0.8,\n) ->\
+          \ str:\n    \"\"\"\u0110\u1ECDc Dataset v\xE0 Model artifact \u0111\u1EC3\
+          \ \u0111\xE1nh gi\xE1 model.\"\"\"\n    import pickle\n\n    import pandas\
+          \ as pd\n    from sklearn.metrics import (\n        accuracy_score,\n  \
+          \      f1_score,\n        precision_score,\n        recall_score,\n    )\n\
+          \n    dataframe = pd.read_csv(dataset.path)\n\n    labels = dataframe.pop(\"\
+          label\")\n    features = dataframe\n\n    with open(model.path, \"rb\")\
+          \ as model_file:\n        classifier = pickle.load(model_file)\n\n    predictions\
+          \ = classifier.predict(features)\n\n    accuracy = accuracy_score(labels,\
+          \ predictions)\n    precision = precision_score(labels, predictions)\n \
+          \   recall = recall_score(labels, predictions)\n    f1 = f1_score(labels,\
+          \ predictions)\n\n    # Metrics l\xE0 artifact \u0111\u1EB7c bi\u1EC7t,\
+          \ c\xF3 th\u1EC3 hi\u1EC3n th\u1ECB trong KFP UI.\n    metrics.log_metric(\"\
+          accuracy\", float(accuracy))\n    metrics.log_metric(\"precision\", float(precision))\n\
+          \    metrics.log_metric(\"recall\", float(recall))\n    metrics.log_metric(\"\
+          f1_score\", float(f1))\n\n    metrics.metadata[\"model_uri\"] = model.uri\n\
+          \    metrics.metadata[\"dataset_uri\"] = dataset.uri\n\n    print(f\"Accuracy:\
+          \ {accuracy}\")\n    print(f\"Precision: {precision}\")\n    print(f\"Recall:\
+          \ {recall}\")\n    print(f\"F1 score: {f1}\")\n\n    if accuracy >= minimum_accuracy:\n\
+          \        return \"PASSED\"\n\n    return \"FAILED\"\n\n"
+        image: python:3.11-slim
+        resources:
+          cpuLimit: 2.0
+          cpuRequest: 1.0
+          memoryLimit: 2.147483648
+          memoryRequest: 1.073741824
+          resourceCpuLimit: '2'
+          resourceCpuRequest: '1'
+          resourceMemoryLimit: 2Gi
+          resourceMemoryRequest: 1Gi
+    exec-generate-dataset:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - generate_dataset
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'pandas==2.2.3'\
+          \ 'scikit-learn==1.6.1'  &&  python3 -m pip install --quiet --no-warn-script-location\
+          \ 'kfp==2.17.0' '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"\
+          3.9\"' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef generate_dataset(\n    dataset: Output[Dataset],\n    number_of_samples:\
+          \ int = 1000,\n):\n    \"\"\"T\u1EA1o dataset v\xE0 xu\u1EA5t ra m\u1ED9\
+          t Dataset artifact.\"\"\"\n    import os\n\n    import pandas as pd\n  \
+          \  from sklearn.datasets import make_classification\n\n    features, labels\
+          \ = make_classification(\n        n_samples=number_of_samples,\n       \
+          \ n_features=10,\n        n_informative=6,\n        n_redundant=2,\n   \
+          \     n_classes=2,\n        random_state=42,\n    )\n\n    columns = [f\"\
+          feature_{index}\" for index in range(features.shape[1])]\n\n    dataframe\
+          \ = pd.DataFrame(\n        features,\n        columns=columns,\n    )\n\
+          \    dataframe[\"label\"] = labels\n\n    # KFP cung c\u1EA5p \u0111\u01B0\
+          \u1EDDng d\u1EABn local th\xF4ng qua dataset.path.\n    # Khi task ho\xE0\
+          n th\xE0nh, backend s\u1EBD l\u01B0u artifact ra object storage.\n    os.makedirs(\n\
+          \        os.path.dirname(dataset.path),\n        exist_ok=True,\n    )\n\
+          \n    dataframe.to_csv(\n        dataset.path,\n        index=False,\n \
+          \   )\n\n    dataset.metadata[\"number_of_samples\"] = number_of_samples\n\
+          \    dataset.metadata[\"number_of_features\"] = features.shape[1]\n    dataset.metadata[\"\
+          format\"] = \"csv\"\n\n    print(f\"Dataset path: {dataset.path}\")\n  \
+          \  print(f\"Dataset URI: {dataset.uri}\")\n    print(f\"Dataset shape: {dataframe.shape}\"\
+          )\n\n"
+        image: python:3.11-slim
+        resources:
+          cpuLimit: 1.0
+          cpuRequest: 0.5
+          memoryLimit: 1.073741824
+          memoryRequest: 0.536870912
+          resourceCpuLimit: '1'
+          resourceCpuRequest: 500m
+          resourceMemoryLimit: 1Gi
+          resourceMemoryRequest: 512Mi
+    exec-preprocess-dataset:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - preprocess_dataset
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'pandas==2.2.3'\
+          \ 'scikit-learn==1.6.1'  &&  python3 -m pip install --quiet --no-warn-script-location\
+          \ 'kfp==2.17.0' '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"\
+          3.9\"' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef preprocess_dataset(\n    input_dataset: Input[Dataset],\n   \
+          \ processed_dataset: Output[Dataset],\n):\n    \"\"\"\u0110\u1ECDc Dataset\
+          \ artifact tr\u01B0\u1EDBc \u0111\xF3 v\xE0 t\u1EA1o Dataset artifact m\u1EDB\
+          i.\"\"\"\n    import os\n\n    import pandas as pd\n    from sklearn.preprocessing\
+          \ import StandardScaler\n\n    dataframe = pd.read_csv(input_dataset.path)\n\
+          \n    label_column = dataframe.pop(\"label\")\n\n    scaler = StandardScaler()\n\
+          \    scaled_features = scaler.fit_transform(dataframe)\n\n    processed_dataframe\
+          \ = pd.DataFrame(\n        scaled_features,\n        columns=dataframe.columns,\n\
+          \    )\n    processed_dataframe[\"label\"] = label_column.to_numpy()\n\n\
+          \    os.makedirs(\n        os.path.dirname(processed_dataset.path),\n  \
+          \      exist_ok=True,\n    )\n\n    processed_dataframe.to_csv(\n      \
+          \  processed_dataset.path,\n        index=False,\n    )\n\n    processed_dataset.metadata[\"\
+          number_of_samples\"] = len(\n        processed_dataframe\n    )\n    processed_dataset.metadata[\"\
+          number_of_features\"] = len(\n        dataframe.columns\n    )\n    processed_dataset.metadata[\"\
+          transformation\"] = \"standard-scaler\"\n    processed_dataset.metadata[\"\
+          source_uri\"] = input_dataset.uri\n\n    print(f\"Input dataset: {input_dataset.path}\"\
+          )\n    print(f\"Processed dataset: {processed_dataset.path}\")\n\n"
+        image: python:3.11-slim
+        resources:
+          cpuLimit: 2.0
+          cpuRequest: 1.0
+          memoryLimit: 2.147483648
+          memoryRequest: 1.073741824
+          resourceCpuLimit: '2'
+          resourceCpuRequest: '1'
+          resourceMemoryLimit: 2Gi
+          resourceMemoryRequest: 1Gi
+    exec-train-model:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - train_model
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'pandas==2.2.3'\
+          \ 'scikit-learn==1.6.1'  &&  python3 -m pip install --quiet --no-warn-script-location\
+          \ 'kfp==2.17.0' '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"\
+          3.9\"' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef train_model(\n    dataset: Input[Dataset],\n    model: Output[Model],\n\
+          \    number_of_estimators: int = 100,\n):\n    \"\"\"Train model t\u1EEB\
+          \ Dataset artifact v\xE0 xu\u1EA5t Model artifact.\"\"\"\n    import os\n\
+          \    import pickle\n\n    import pandas as pd\n    from sklearn.ensemble\
+          \ import RandomForestClassifier\n\n    dataframe = pd.read_csv(dataset.path)\n\
+          \n    labels = dataframe.pop(\"label\")\n    features = dataframe\n\n  \
+          \  classifier = RandomForestClassifier(\n        n_estimators=number_of_estimators,\n\
+          \        random_state=42,\n        n_jobs=-1,\n    )\n\n    classifier.fit(\n\
+          \        features,\n        labels,\n    )\n\n    os.makedirs(\n       \
+          \ os.path.dirname(model.path),\n        exist_ok=True,\n    )\n\n    with\
+          \ open(model.path, \"wb\") as model_file:\n        pickle.dump(classifier,\
+          \ model_file)\n\n    model.metadata[\"framework\"] = \"scikit-learn\"\n\
+          \    model.metadata[\"algorithm\"] = \"random-forest\"\n    model.metadata[\"\
+          number_of_estimators\"] = number_of_estimators\n    model.metadata[\"training_dataset_uri\"\
+          ] = dataset.uri\n\n    print(f\"Training dataset: {dataset.path}\")\n  \
+          \  print(f\"Model path: {model.path}\")\n    print(f\"Model URI: {model.uri}\"\
+          )\n\n"
+        image: python:3.11-slim
+        resources:
+          accelerator:
+            count: '1'
+            resourceCount: '1'
+            resourceType: nvidia.com/gpu
+            type: nvidia.com/gpu
+          cpuLimit: 8.0
+          cpuRequest: 4.0
+          memoryLimit: 17.179869184
+          memoryRequest: 8.589934592
+          resourceCpuLimit: '8'
+          resourceCpuRequest: '4'
+          resourceMemoryLimit: 16Gi
+          resourceMemoryRequest: 8Gi
+pipelineInfo:
+  description: KFP v2 pipeline with per-task resources and artifact passing
+  name: multi-task-artifact-resource-pipeline
+root:
+  dag:
+    tasks:
+      evaluate-model:
+        cachingOptions: {}
+        componentRef:
+          name: comp-evaluate-model
+        dependentTasks:
+        - preprocess-dataset
+        - train-model
+        inputs:
+          artifacts:
+            dataset:
+              taskOutputArtifact:
+                outputArtifactKey: processed_dataset
+                producerTask: preprocess-dataset
+            model:
+              taskOutputArtifact:
+                outputArtifactKey: model
+                producerTask: train-model
+          parameters:
+            minimum_accuracy:
+              componentInputParameter: minimum_accuracy
+        taskInfo:
+          name: 04 - Evaluate model
+      generate-dataset:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-generate-dataset
+        inputs:
+          parameters:
+            number_of_samples:
+              componentInputParameter: number_of_samples
+        taskInfo:
+          name: 01 - Generate dataset
+      preprocess-dataset:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-preprocess-dataset
+        dependentTasks:
+        - generate-dataset
+        inputs:
+          artifacts:
+            input_dataset:
+              taskOutputArtifact:
+                outputArtifactKey: dataset
+                producerTask: generate-dataset
+        taskInfo:
+          name: 02 - Preprocess dataset
+      train-model:
+        cachingOptions: {}
+        componentRef:
+          name: comp-train-model
+        dependentTasks:
+        - preprocess-dataset
+        inputs:
+          artifacts:
+            dataset:
+              taskOutputArtifact:
+                outputArtifactKey: processed_dataset
+                producerTask: preprocess-dataset
+          parameters:
+            number_of_estimators:
+              componentInputParameter: number_of_estimators
+        retryPolicy:
+          backoffDuration: 30s
+          backoffFactor: 2.0
+          backoffMaxDuration: 300s
+          maxRetryCount: 2
+        taskInfo:
+          name: 03 - Train model
+  inputDefinitions:
+    parameters:
+      minimum_accuracy:
+        defaultValue: 0.8
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+      number_of_estimators:
+        defaultValue: 100.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+      number_of_samples:
+        defaultValue: 1000.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.17.0
+---
+platforms:
+  kubernetes:
+    deploymentSpec:
+      executors:
+        exec-train-model:
+          nodeSelector:
+            labels:
+              nvidia.com/gpu.product: NVIDIA-GeForce-RTX-2080
